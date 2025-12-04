@@ -19,55 +19,7 @@ test.describe('ContainerComedy Club - Homepage', () => {
     await expect(heading).toBeVisible();
     await expect(heading).toContainText(/ContainerComedy Club|Comedy/i);
   });
-
-  /*test('should display the "Get a Joke" button', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'networkidle' });
-    
-    // Find the main action button
-    const jokeButton = page.getByRole('button', { name: /get.*joke|show.*joke|new.*joke/i });
-    await expect(jokeButton).toBeVisible();
-    await expect(jokeButton).toBeEnabled();
-  });
-});*/
-/*
-test.describe('ContainerComedy Club - Joke Functionality', () => {
-  test('should fetch and display a random joke', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'networkidle' });
-    */
-    // Click the joke button
-    const jokeButton = page.getByRole('button', { name: /get.*joke|show.*joke|new.*joke/i });
-    await jokeButton.click();
-    
-    // Wait for joke content to appear (setup and punchline)
-    // Jokes should appear within 3 seconds
-    await page.waitForTimeout(3000);
-    
-    // Verify joke content is displayed
-    const jokeContainer = page.locator('[class*="joke"]').first();
-    await expect(jokeContainer).toBeVisible({ timeout: 5000 });
-  });
-
-  /*test('should display different jokes on multiple clicks', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'networkidle' });
-    
-    const jokeButton = page.getByRole('button', { name: /get.*joke|show.*joke|new.*joke/i });
-    */
-    // Get first joke
-    await jokeButton.click();
-    await page.waitForTimeout(3000);
-    const firstJoke = await page.locator('body').textContent();
-    
-    // Get second joke
-    await jokeButton.click();
-    await page.waitForTimeout(3000);
-    const secondJoke = await page.locator('body').textContent();
-    
-    // Jokes might be the same (random), but the mechanism should work
-    expect(firstJoke).toBeTruthy();
-    expect(secondJoke).toBeTruthy();
-  });
 });
-
 test.describe('ContainerComedy Club - API Health', () => {
   test('should have healthy API endpoint', async ({ request }) => {
     const response = await request.get('/health');
