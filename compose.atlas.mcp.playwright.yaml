@@ -1,0 +1,252 @@
+# Docker Compose configuration for MongoDB Atlas + MCP Server + Playwright Testing
+# This setup uses:
+# - MongoDB Atlas (hosted on AWS) - cloud-based
+# - Redis - local container
+# - Node.js Application - local container
+# - MongoDB MCP Server - local container (for AI-assisted database operations)
+# - Playwright MCP Server - local container (for AI-assisted E2E testing)
+#
+# Prerequisites:
+# 1. Create a MongoDB Atlas cluster on AWS
+# 2. Create database: docker-chuckles-prod
+# 3. Create database user with readWrite permissions
+# 4. Whitelist your local IP address (or 0.0.0.0/0 for testing) in Atlas Network Access
+# 5. Copy .env.atlas.template to .env.atlas and fill in your Atlas connection string
+# 6. (Optional) Configure Atlas API keys for advanced MCP features
+#
+# Usage:
+#   docker compose -f compose.atlas.mcp.playwright.yaml --env-file .env.atlas up --build
+#
+# Run tests:
+#   docker compose -f compose.atlas.mcp.playwright.yaml exec playwright-mcp npx playwright test
+#
+# Stop:
+#   docker compose -f compose.atlas.mcp.playwright.yaml down
+#
+# View logs:
+#   docker compose -f compose.atlas.mcp.playwright.yaml logs -f
+
+
+services:
+  # Redis service for caching (runs locally)
+  redis:
+    image: redis:7-alpine
+    container_name: chuckles-redis-atlas-test
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data_atlas_test:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    networks:
+      - atlas-test-network
+    restart: unless-stopped
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "com.docker.compose.service=redis"
+      - "description=Redis cache for ContainerComedy Club"
+
+  # Application service (runs locally, connects to Atlas)
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chuckles-app-atlas-test
+    ports:
+      - "3001:3001"
+    environment:
+      # MongoDB Atlas Configuration (from .env.atlas)
+      - NODE_ENV=${NODE_ENV:-production}
+      - PORT=${PORT:-3001}
+      - MONGODB_URI=${MONGODB_URI}
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-docker-chuckles-dev}
+      
+      # Local Redis Configuration
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      
+      # AWS Configuration (optional)
+      - AWS_REGION=${AWS_REGION:-us-east-2}
+      
+      # App Configuration
+      - AUTO_SEED=${AUTO_SEED:-true}
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    restart: unless-stopped
+    networks:
+      - atlas-test-network
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "com.docker.compose.service=app"
+      - "description=ContainerComedy Club Application"
+
+  # MongoDB MCP Server (for AI-assisted database operations)
+  # Enables natural language queries and AI-powered database interactions
+  mcp-server:
+    image: node:23-alpine
+    container_name: mongodb-mcp-server-test
+    command: >
+      sh -c "npx -y @mongodb-js/mongodb-mcp-server@latest ${MDB_MCP_READ_ONLY:+--readonly}"
+    environment:
+      # MongoDB Connection (connects to Atlas)
+      - MONGODB_URI=${MONGODB_URI}
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-docker-chuckles-dev}
+      
+      # MCP Server Configuration
+      - MDB_MCP_READ_ONLY=${MDB_MCP_READ_ONLY:-true}
+      - MCP_SERVER_PORT=${MCP_SERVER_PORT:-3002}
+      
+      # Logging and Debug
+      - NODE_ENV=production
+      - DEBUG=${MCP_DEBUG:-}
+      - LOG_LEVEL=${MCP_LOG_LEVEL:-info}
+    volumes:
+      - mcp_exports:/exports
+    networks:
+      - atlas-test-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "--version"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "com.docker.compose.service=mcp-server"
+      - "description=MongoDB MCP Server for AI-assisted database operations"
+
+  # Playwright Test Runner (for E2E testing)
+  # Runs Playwright tests against the application
+  playwright-mcp:
+    image: mcr.microsoft.com/playwright:v1.57.0-jammy
+    container_name: playwright-mcp-server
+    working_dir: /workspace
+    command: >
+      sh -c "npm install && tail -f /dev/null"
+    environment:
+      # Target Application URL (using IP address for Chromium browser compatibility)
+      # Chromium in Docker treats 'app:3001' as HTTPS, causing ERR_SSL_PROTOCOL_ERROR
+      # Using IP address avoids this hostname resolution issue
+      - BASE_URL=http://172.25.0.5:3001
+      
+      # Playwright Configuration
+      - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+      - PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=0
+      
+      # Test Configuration
+      - HEADLESS=${PLAYWRIGHT_HEADLESS:-true}
+      - SLOWMO=${PLAYWRIGHT_SLOWMO:-0}
+      - TIMEOUT=${PLAYWRIGHT_TIMEOUT:-30000}
+      
+      # Screenshot and Video Configuration
+      - SCREENSHOT_ON_FAILURE=${PLAYWRIGHT_SCREENSHOT:-true}
+      - VIDEO_ENABLED=${PLAYWRIGHT_VIDEO:-false}
+      
+      # Node Environment
+      - NODE_ENV=test
+      - DEBUG=${PLAYWRIGHT_DEBUG:-}
+    volumes:
+      # Mount test directory and config
+      - ./tests:/workspace/tests
+      - ./playwright.config.js:/workspace/playwright.config.js
+      - ./package.json:/workspace/package.json
+      
+      # Store test results and artifacts
+      - playwright_results:/workspace/test-results
+      - playwright_reports:/workspace/playwright-report
+      - playwright_screenshots:/workspace/screenshots
+      - playwright_videos:/workspace/videos
+      
+      # Cache for faster installations
+      - playwright_cache:/root/.npm
+    networks:
+      - atlas-test-network
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "com.docker.compose.service=playwright-mcp"
+      - "description=Playwright Test Runner for E2E testing"
+
+  # Dozzle - Real-time log viewer (optional but recommended)
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: dozzle-test
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "8888:8080"
+    networks:
+      - atlas-test-network
+    restart: unless-stopped
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "com.docker.compose.service=dozzle"
+      - "description=Real-time Docker log viewer"
+
+volumes:
+  # Redis data
+  redis_data_atlas_test:
+    driver: local
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "description=Redis cache data for test deployment"
+  
+  # MCP server data exports
+  mcp_exports:
+    driver: local
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "description=MongoDB MCP Server export data"
+  
+  # Playwright test artifacts
+  playwright_results:
+    driver: local
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "description=Playwright test results"
+  
+  playwright_reports:
+    driver: local
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "description=Playwright HTML reports"
+  
+  playwright_screenshots:
+    driver: local
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "description=Playwright test screenshots"
+  
+  playwright_videos:
+    driver: local
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "description=Playwright test videos"
+  
+  playwright_cache:
+    driver: local
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "description=NPM cache for Playwright"
+
+networks:
+  atlas-test-network:
+    driver: bridge
+    labels:
+      - "com.docker.compose.project=container-comedy-club-test"
+      - "description=Network for Atlas-connected test services"
